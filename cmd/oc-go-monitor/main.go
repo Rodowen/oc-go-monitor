@@ -20,6 +20,7 @@ var fetcherBaseURL string
 func main() {
 	jsonFlag := flag.Bool("json", false, "Output quota data as JSON instead of a table")
 	mcpFlag := flag.Bool("mcp", false, "Start in MCP server mode instead of CLI output")
+	demoFlag := flag.Bool("demo", false, "Use demo data instead of live API")
 	flag.Parse()
 
 	// Allow override of API base URL for testing.
@@ -27,29 +28,36 @@ func main() {
 		fetcherBaseURL = baseURL
 	}
 
-	// Load credentials from env vars or config file.
-	creds, err := config.LoadCredentials()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
-
-	// MCP server mode — start HTTP SSE server.
-	if *mcpFlag {
-		// Default listen address for the MCP server.
-		const mcpAddr = ":8080"
-		if err := mcp.StartMCPServer(creds, mcpAddr); err != nil {
-			fmt.Fprintf(os.Stderr, "MCP server error: %v\n", err)
+	// Demo mode: skip credential loading and MCP, use DemoProvider directly.
+	var provider quota.QuotaProvider
+	if *demoFlag {
+		provider = quota.NewDemoProvider()
+	} else {
+		// Load credentials from env vars or config file.
+		creds, err := config.LoadCredentials()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
-		os.Exit(0)
+
+		// MCP server mode — start HTTP SSE server.
+		if *mcpFlag {
+			// Default listen address for the MCP server.
+			const mcpAddr = ":8080"
+			if err := mcp.StartMCPServer(creds, mcpAddr); err != nil {
+				fmt.Fprintf(os.Stderr, "MCP server error: %v\n", err)
+				os.Exit(1)
+			}
+			os.Exit(0)
+		}
+
+		provider = getProvider(creds.AuthCookie, creds.WorkspaceID)
 	}
 
 	// Create provider, fetch usage, format output, exit with threshold code.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	provider := getProvider(creds.AuthCookie, creds.WorkspaceID)
 	snapshot, err := provider.FetchUsage(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error fetching quota: %v\n", err)
